@@ -1,0 +1,177 @@
+#define NOMINMAX
+#include <Windows.h>
+#include <iostream>
+#include <string>
+#include <limits>
+
+using namespace std;
+
+class Hero {
+public:
+    string name;
+    int hp;
+    int max_hp;
+    int attack;
+    int defense;
+    bool is_defending;
+
+    Hero(string n, int h, int a, int d) {
+        name = n;
+        hp = h;
+        max_hp = h;
+        attack = a;
+        defense = d;
+        is_defending = false;
+    }
+
+    void takeDamage(int damage) {
+        if (is_defending) {
+            damage -= defense * 2;
+            if (damage < 0) damage = 0;
+            is_defending = false;
+        }
+        else {
+            damage -= defense;
+            if (damage < 1) damage = 1;
+        }
+        hp -= damage;
+        if (hp < 0) hp = 0;
+        cout << name << " получает " << damage << " урона. Осталось HP: " << hp << endl;
+    }
+
+    void attackEnemy(Hero& enemy) {
+        cout << name << " атакует " << enemy.name << "!" << endl;
+        enemy.takeDamage(attack);
+    }
+
+    void defend() {
+        is_defending = true;
+        cout << name << " встаёт в защиту!" << endl;
+    }
+
+    bool isAlive() {
+        return hp > 0;
+    }
+};
+
+int safeInput() {
+    int value;
+    cin >> value;
+    if (cin.fail()) {
+        cin.clear();
+        cin.ignore(numeric_limits<streamsize>::max(), '\n');
+        return -1;
+    }
+    cin.ignore(numeric_limits<streamsize>::max(), '\n');
+    return value;
+}
+
+int main() {
+    SetConsoleCP(65001);
+    SetConsoleOutputCP(65001);
+
+    while (true) {
+        cout << "\n===== АРЕНА ГЕРОЕВ =====" << endl;
+        cout << "1 - Выбрать героя и начать бой" << endl;
+        cout << "0 - Выход" << endl;
+        cout << "Ваш выбор: ";
+        int choice = safeInput();
+
+        if (choice == 0) {
+            cout << "Игра завершена. До встречи!" << endl;
+            break;
+        }
+        else if (choice == 1) {
+            cout << "\nВыберите героя:" << endl;
+            cout << "1 - Лучник (HP: 100, Атака: 15, Защита: 5)" << endl;
+            cout << "2 - Воин (HP: 120, Атака: 12, Защита: 8)" << endl;
+            cout << "3 - Маг (HP: 80, Атака: 20, Защита: 3)" << endl;
+            cout << "Ваш выбор: ";
+            int heroChoice = safeInput();
+
+            Hero* player = nullptr;
+            if (heroChoice == 1) {
+                player = new Hero("Лучник", 100, 15, 5);
+            }
+            else if (heroChoice == 2) {
+                player = new Hero("Воин", 120, 12, 8);
+            }
+            else if (heroChoice == 3) {
+                player = new Hero("Маг", 80, 20, 3);
+            }
+            else {
+                cout << "Неверный выбор героя. Возврат в меню." << endl;
+                continue;
+            }
+
+            cout << "\nВыберите соперника:" << endl;
+            if (heroChoice != 1) cout << "1 - Лучник" << endl;
+            if (heroChoice != 2) cout << "2 - Воин" << endl;
+            if (heroChoice != 3) cout << "3 - Маг" << endl;
+            cout << "Ваш выбор: ";
+            int enemyChoice = safeInput();
+
+            Hero* enemy = nullptr;
+            if (enemyChoice == 1 && heroChoice != 1) {
+                enemy = new Hero("Лучник", 100, 15, 5);
+            }
+            else if (enemyChoice == 2 && heroChoice != 2) {
+                enemy = new Hero("Воин", 120, 12, 8);
+            }
+            else if (enemyChoice == 3 && heroChoice != 3) {
+                enemy = new Hero("Маг", 80, 20, 3);
+            }
+            else {
+                cout << "Неверный выбор соперника. Возврат в меню." << endl;
+                delete player;
+                continue;
+            }
+
+            cout << "\n--- БИТВА НАЧАЛАСЬ! ---" << endl;
+            cout << player->name << " против " << enemy->name << "!" << endl;
+
+            while (player->isAlive() && enemy->isAlive()) {
+                cout << "\nВаш ход. Выберите действие:" << endl;
+                cout << "1 - Атака" << endl;
+                cout << "2 - Защита" << endl;
+                cout << "Ваш выбор: ";
+                int action = safeInput();
+
+                if (action == 1) {
+                    player->attackEnemy(*enemy);
+                }
+                else if (action == 2) {
+                    player->defend();
+                }
+                else {
+                    cout << "Неверное действие. Ход пропущен." << endl;
+                }
+
+                if (!enemy->isAlive()) {
+                    break;
+                }
+
+                cout << "\nХод противника:" << endl;
+                enemy->attackEnemy(*player);
+            }
+
+            if (player->isAlive()) {
+                cout << "\nПОБЕДА! Вы одолели " << enemy->name << "!" << endl;
+            }
+            else {
+                cout << "\nПОРАЖЕНИЕ. Вы проиграли " << enemy->name << "..." << endl;
+            }
+
+            delete player;
+            delete enemy;
+
+            cout << "\nНажмите Enter для возврата в главное меню..." << endl;
+            cin.get();
+        }
+        else {
+            cout << "Неверный пункт меню. Попробуйте снова." << endl;
+        }
+    }
+
+    return 0;
+}
