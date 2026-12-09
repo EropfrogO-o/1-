@@ -1,0 +1,303 @@
+#define NOMINMAX
+#include <Windows.h>
+#include <iostream>
+#include <string>
+#include <limits>
+#include <fstream>
+
+using namespace std;
+
+// Класс персонажа
+class Hero {
+public:
+    string name;
+    int hp;
+    int max_hp;
+    int attack;
+    int defense;
+    bool is_defending;
+
+    Hero(string n, int h, int a, int d) {
+        name = n;
+        hp = h;
+        max_hp = h;
+        attack = a;
+        defense = d;
+        is_defending = false;
+    }
+
+    void takeDamage(int damage) {
+        if (is_defending) {
+            damage -= defense * 2;
+            if (damage < 0) damage = 0;
+            is_defending = false;
+        }
+        else {
+            damage -= defense;
+            if (damage < 1) damage = 1;
+        }
+        hp -= damage;
+        if (hp < 0) hp = 0;
+        cout << name << " получает " << damage << " урона. Осталось HP: " << hp << endl;
+    }
+
+    void attackEnemy(Hero& enemy) {
+        cout << name << " атакует " << enemy.name << "!" << endl;
+        enemy.takeDamage(attack);
+    }
+
+    void defend() {
+        is_defending = true;
+        cout << name << " встаёт в защиту!" << endl;
+    }
+
+    bool isAlive() {
+        return hp > 0;
+    }
+};
+
+// Безопасный ввод
+int safeInput() {
+    int value;
+    cin >> value;
+    if (cin.fail()) {
+        cin.clear();
+        cin.ignore(numeric_limits<streamsize>::max(), '\n');
+        return -1;
+    }
+    cin.ignore(numeric_limits<streamsize>::max(), '\n');
+    return value;
+}
+
+// Фабрика героев (убирает дублирование кода при создании)
+Hero* createHero(int choice) {
+    if (choice == 1) return new Hero("Лучник", 100, 15, 5);
+    if (choice == 2) return new Hero("Воин", 120, 12, 8);
+    if (choice == 3) return new Hero("Маг", 80, 20, 3);
+    return nullptr;
+}
+
+// Очистка памяти
+void cleanupMemory(Hero*& player, Hero*& enemy) {
+    delete player;
+    delete enemy;
+    player = nullptr;
+    enemy = nullptr;
+}
+
+// Сохранение игры в JSON
+void saveGameJSON(Hero* player, Hero* enemy) {
+    ofstream out("savegame.json");
+    if (out.is_open()) {
+        out << "{\n";
+        out << "  \"player_name\": \"" << player->name << "\",\n";
+        out << "  \"player_hp\": " << player->hp << ",\n";
+        out << "  \"player_max_hp\": " << player->max_hp << ",\n";
+        out << "  \"player_attack\": " << player->attack << ",\n";
+        out << "  \"player_defense\": " << player->defense << ",\n";
+
+        out << "  \"enemy_name\": \"" << enemy->name << "\",\n";
+        out << "  \"enemy_hp\": " << enemy->hp << ",\n";
+        out << "  \"enemy_max_hp\": " << enemy->max_hp << ",\n";
+        out << "  \"enemy_attack\": " << enemy->attack << ",\n";
+        out << "  \"enemy_defense\": " << enemy->defense << "\n";
+        out << "}\n";
+
+        out.close();
+        cout << "\n[Игра успешно сохранена в формате JSON!]\n";
+    }
+    else {
+        cout << "\n[Ошибка: не удалось сохранить игру!]\n";
+    }
+}
+
+// Загрузка игры из JSON
+bool loadGameJSON(Hero*& player, Hero*& enemy) {
+    ifstream in("savegame.json");
+    if (!in.is_open()) {
+        cout << "\n[Файл сохранения не найден!]\n";
+        return false;
+    }
+
+    string line;
+    string pName, eName;
+    int pHp = 0, pMaxHp = 0, pAtk = 0, pDef = 0;
+    int eHp = 0, eMaxHp = 0, eAtk = 0, eDef = 0;
+
+    // Построчное чтение JSON
+    while (getline(in, line)) {
+        if (line.find("\"player_name\":") != string::npos) {
+            size_t start = line.find('"', line.find(':')) + 1;
+            size_t end = line.find('"', start);
+            pName = line.substr(start, end - start);
+        }
+        else if (line.find("\"player_hp\":") != string::npos) {
+            pHp = stoi(line.substr(line.find(':') + 1));
+        }
+        else if (line.find("\"player_max_hp\":") != string::npos) {
+            pMaxHp = stoi(line.substr(line.find(':') + 1));
+        }
+        else if (line.find("\"player_attack\":") != string::npos) {
+            pAtk = stoi(line.substr(line.find(':') + 1));
+        }
+        else if (line.find("\"player_defense\":") != string::npos) {
+            pDef = stoi(line.substr(line.find(':') + 1));
+        }
+        else if (line.find("\"enemy_name\":") != string::npos) {
+            size_t start = line.find('"', line.find(':')) + 1;
+            size_t end = line.find('"', start);
+            eName = line.substr(start, end - start);
+        }
+        else if (line.find("\"enemy_hp\":") != string::npos) {
+            eHp = stoi(line.substr(line.find(':') + 1));
+        }
+        else if (line.find("\"enemy_max_hp\":") != string::npos) {
+            eMaxHp = stoi(line.substr(line.find(':') + 1));
+        }
+        else if (line.find("\"enemy_attack\":") != string::npos) {
+            eAtk = stoi(line.substr(line.find(':') + 1));
+        }
+        else if (line.find("\"enemy_defense\":") != string::npos) {
+            eDef = stoi(line.substr(line.find(':') + 1));
+        }
+    }
+    in.close();
+
+    // Проверка на корректность считанных данных
+    if (pMaxHp == 0 || eMaxHp == 0) {
+        cout << "\n[Ошибка: файл сохранения поврежден или неверный формат!]\n";
+        return false;
+    }
+
+    // Очищаем старую память и создаем новых героев
+    cleanupMemory(player, enemy);
+
+    player = new Hero(pName, pMaxHp, pAtk, pDef);
+    player->hp = pHp;
+
+    enemy = new Hero(eName, eMaxHp, eAtk, eDef);
+    enemy->hp = eHp;
+
+    cout << "\n[Игра успешно загружена из JSON!]\n";
+    return true;
+}
+
+// Проведение боя
+void playBattle(Hero* player, Hero* enemy) {
+    cout << "\n--- БИТВА НАЧАЛАСЬ! ---" << endl;
+    cout << player->name << " против " << enemy->name << "!" << endl;
+
+    while (player->isAlive() && enemy->isAlive()) {
+        cout << "\nВаш ход. Выберите действие:" << endl;
+        cout << "1 - Атака" << endl;
+        cout << "2 - Защита" << endl;
+        cout << "3 - Сохранить игру (JSON)" << endl;
+        cout << "Ваш выбор: ";
+        int action = safeInput();
+
+        if (action == 1) {
+            player->attackEnemy(*enemy);
+        }
+        else if (action == 2) {
+            player->defend();
+        }
+        else if (action == 3) {
+            saveGameJSON(player, enemy);
+            continue; // Пропускаем ход противника при сохранении
+        }
+        else {
+            cout << "Неверное действие. Ход пропущен." << endl;
+        }
+
+        if (!enemy->isAlive()) break;
+
+        cout << "\nХод противника:" << endl;
+        enemy->attackEnemy(*player);
+    }
+
+    if (player->isAlive()) {
+        cout << "\nПОБЕДА! Вы одолели " << enemy->name << "!" << endl;
+    }
+    else {
+        cout << "\nПОРАЖЕНИЕ. Вы проиграли " << enemy->name << "..." << endl;
+    }
+}
+
+int main() {
+    SetConsoleCP(65001);
+    SetConsoleOutputCP(65001);
+
+    Hero* player = nullptr;
+    Hero* enemy = nullptr;
+
+    while (true) {
+        cout << "\n===== АРЕНА ГЕРОЕВ =====" << endl;
+        cout << "1 - Выбрать героя и начать новый бой" << endl;
+        cout << "2 - Загрузить сохраненную игру (JSON)" << endl;
+        cout << "0 - Выход" << endl;
+        cout << "Ваш выбор: ";
+        int choice = safeInput();
+
+        if (choice == 0) {
+            cout << "Игра завершена. До встречи!" << endl;
+            break;
+        }
+        else if (choice == 1) {
+            cout << "\nВыберите героя:" << endl;
+            cout << "1 - Лучник (HP: 100, Атака: 15, Защита: 5)" << endl;
+            cout << "2 - Воин (HP: 120, Атака: 12, Защита: 8)" << endl;
+            cout << "3 - Маг (HP: 80, Атака: 20, Защита: 3)" << endl;
+            cout << "Ваш выбор: ";
+
+            int heroChoice = safeInput();
+            player = createHero(heroChoice);
+
+            if (!player) {
+                cout << "Неверный выбор героя. Возврат в меню." << endl;
+                continue;
+            }
+
+            cout << "\nВыберите соперника:" << endl;
+            cout << "1 - Лучник" << endl;
+            cout << "2 - Воин" << endl;
+            cout << "3 - Маг" << endl;
+            cout << "Ваш выбор: ";
+
+            int enemyChoice = safeInput();
+
+            if (enemyChoice == heroChoice) {
+                cout << "Нельзя выбрать того же персонажа. Возврат в меню." << endl;
+                cleanupMemory(player, enemy);
+                continue;
+            }
+
+            enemy = createHero(enemyChoice);
+
+            if (!enemy) {
+                cout << "Неверный выбор соперника. Возврат в меню." << endl;
+                cleanupMemory(player, enemy);
+                continue;
+            }
+
+            playBattle(player, enemy);
+            cleanupMemory(player, enemy);
+
+            cout << "\nНажмите Enter для возврата в главное меню..." << endl;
+            cin.get();
+        }
+        else if (choice == 2) {
+            if (loadGameJSON(player, enemy)) {
+                playBattle(player, enemy);
+                cleanupMemory(player, enemy);
+
+                cout << "\nНажмите Enter для возврата в главное меню..." << endl;
+                cin.get();
+            }
+        }
+        else {
+            cout << "Неверный пункт меню. Попробуйте снова." << endl;
+        }
+    }
+
+    return 0;
+}
