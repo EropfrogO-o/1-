@@ -1,0 +1,256 @@
+#include <iostream>
+#include <vector>
+#include <string>
+#include <iomanip>
+#include <limits>
+#include <algorithm>
+#include <clocale>
+
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#endif
+
+using namespace std;
+
+struct LegoItem {
+    int id;
+    string name;
+    string series;
+    int quantity;
+    double price;
+};
+
+class Warehouse {
+private:
+    vector<LegoItem> items;
+    int nextId = 1;
+
+    LegoItem* findById(int id) {
+        for (auto& item : items) {
+            if (item.id == id) return &item;
+        }
+        return nullptr;
+    }
+
+    int readNonNegativeInt(const string& prompt) {
+        int value;
+        cout << prompt;
+        while (!(cin >> value) || value < 0) {
+            cout << "Некорректный ввод. Повторите: ";
+            cin.clear();
+            cin.ignore(numeric_limits<streamsize>::max(), '\n');
+        }
+        return value;
+    }
+
+    double readNonNegativeDouble(const string& prompt) {
+        double value;
+        cout << prompt;
+        while (!(cin >> value) || value < 0) {
+            cout << "Некорректный ввод. Повторите: ";
+            cin.clear();
+            cin.ignore(numeric_limits<streamsize>::max(), '\n');
+        }
+        return value;
+    }
+
+public:
+    // CREATE
+    void addItem() {
+        LegoItem item;
+        item.id = nextId++;
+
+        cin.ignore(numeric_limits<streamsize>::max(), '\n');
+        cout << "Введите название набора: ";
+        getline(cin, item.name);
+
+        cout << "Введите серию: ";
+        getline(cin, item.series);
+
+        item.quantity = readNonNegativeInt("Введите количество: ");
+        item.price = readNonNegativeDouble("Введите цену за единицу: ");
+
+        items.push_back(item);
+        cout << "Набор добавлен (ID = " << item.id
+            << ", количество = " << item.quantity << " шт., цена = "
+            << fixed << setprecision(2) << item.price << ").\n";
+    }
+
+    // READ
+    void listItems() const {
+        if (items.empty()) {
+            cout << "Склад пуст.\n";
+            return;
+        }
+
+        cout << "\n" << left
+            << setw(5) << "ID"
+            << setw(25) << "Название"
+            << setw(20) << "Серия"
+            << setw(10) << "Кол-во"
+            << setw(10) << "Цена" << "\n";
+        cout << string(70, '-') << "\n";
+
+        for (const auto& item : items) {
+            cout << left
+                << setw(5) << item.id
+                << setw(25) << item.name
+                << setw(20) << item.series
+                << setw(10) << item.quantity
+                << setw(10) << fixed << setprecision(2) << item.price << "\n";
+        }
+    }
+
+    // UPDATE
+    void updateItem() {
+        int id;
+        cout << "Введите ID набора для изменения: ";
+        cin >> id;
+
+        LegoItem* item = findById(id);
+        if (!item) {
+            cout << "Набор с ID " << id << " не найден.\n";
+            return;
+        }
+
+        cin.ignore(numeric_limits<streamsize>::max(), '\n');
+        cout << "Название [" << item->name << "]: ";
+        getline(cin, item->name);
+
+        cout << "Серия [" << item->series << "]: ";
+        getline(cin, item->series);
+
+        item->quantity = readNonNegativeInt(
+            "Количество [" + to_string(item->quantity) + "]: ");
+        item->price = readNonNegativeDouble(
+            "Цена [" + to_string(item->price) + "]: ");
+
+        cout << "Набор обновлён.\n";
+    }
+
+    // DELETE
+    void deleteItem() {
+        int id;
+        cout << "Введите ID набора для удаления: ";
+        cin >> id;
+
+        auto it = find_if(items.begin(), items.end(),
+            [id](const LegoItem& x) { return x.id == id; });
+        if (it == items.end()) {
+            cout << "Набор с ID " << id << " не найден.\n";
+            return;
+        }
+
+        items.erase(it);
+        cout << "Набор удалён.\n";
+    }
+
+    // Забрать N единиц со склада
+    void takeItems() {
+        int id;
+        cout << "Введите ID набора, который нужно забрать: ";
+        cin >> id;
+
+        LegoItem* item = findById(id);
+        if (!item) {
+            cout << "Набор не найден.\n";
+            return;
+        }
+
+        if (item->quantity <= 0) {
+            cout << "На складе нет единиц набора \"" << item->name << "\".\n";
+            return;
+        }
+
+        cout << "На складе доступно: " << item->quantity << " шт.\n";
+        int amount = readNonNegativeInt("Сколько единиц забрать? ");
+
+        if (amount == 0) {
+            cout << "Ничего не забрано.\n";
+            return;
+        }
+
+        if (amount > item->quantity) {
+            cout << "Недостаточно на складе! Доступно только "
+                << item->quantity << " шт.\n";
+            return;
+        }
+
+        item->quantity -= amount;
+        cout << "Забрано " << amount << " шт. Осталось на складе: "
+            << item->quantity << "\n";
+    }
+
+    // Увеличить количество на складе
+    void addQuantity() {
+        int id;
+        cout << "Введите ID набора, количество которого нужно увеличить: ";
+        cin >> id;
+
+        LegoItem* item = findById(id);
+        if (!item) {
+            cout << "Набор не найден.\n";
+            return;
+        }
+
+        cout << "Сейчас на складе: " << item->quantity << " шт.\n";
+        int amount = readNonNegativeInt("Сколько единиц добавить? ");
+
+        if (amount == 0) {
+            cout << "Ничего не добавлено.\n";
+            return;
+        }
+
+        item->quantity += amount;
+        cout << "Добавлено " << amount << " шт. Теперь на складе: "
+            << item->quantity << "\n";
+    }
+};
+
+void showMenu() {
+    cout << "\n========== СКЛАД LEGO ==========\n"
+        << "1. Добавить набор\n"
+        << "2. Показать все наборы\n"
+        << "3. Изменить набор\n"
+        << "4. Удалить набор\n"
+        << "5. Забрать наборы со склада\n"
+        << "6. Увеличить количество\n"
+        << "0. Выход\n"
+        << "Выбор: ";
+}
+
+int main() {
+    setlocale(LC_ALL, "");
+#ifdef _WIN32
+    SetConsoleCP(CP_UTF8);
+    SetConsoleOutputCP(CP_UTF8);
+#endif
+
+    Warehouse warehouse;
+    int choice;
+
+    while (true) {
+        showMenu();
+        if (!(cin >> choice)) {
+            cout << "Некорректный ввод. Попробуйте снова.\n";
+            cin.clear();
+            cin.ignore(numeric_limits<streamsize>::max(), '\n');
+            continue;
+        }
+
+        switch (choice) {
+        case 1: warehouse.addItem();     break;
+        case 2: warehouse.listItems();   break;
+        case 3: warehouse.updateItem();  break;
+        case 4: warehouse.deleteItem();  break;
+        case 5: warehouse.takeItems();   break;
+        case 6: warehouse.addQuantity(); break;
+        case 0:
+            cout << "Выход...\n";
+            return 0;
+        default:
+            cout << "Неверный пункт меню.\n";
+        }
+    }
+}
