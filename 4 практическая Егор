@@ -1,0 +1,537 @@
+#include <iostream>
+#include <vector>
+#include <memory>
+#include <string>
+#include <stdexcept>
+#include <iomanip>
+#include <numeric>
+#include <utility>
+#include <cstdint>
+
+#ifdef _WIN32
+#include <windows.h>
+#include <io.h>
+#include <fcntl.h>
+#else
+#include <clocale>
+#endif
+
+using namespace std;
+
+// ---------- Кодировка: декодирование литералов в wstring ----------
+// Литералы в исходнике остаются в той кодировке, в которой сохранён файл.
+// Мы декодируем их в wstring В РАНТАЙМЕ, поэтому не зависим ни от /utf-8,
+// ни от BOM, ни от execution charset. Пробуем UTF-8, при неудаче — CP_ACP.
+static std::wstring toWide(const std::string& bytes) {
+#ifdef _WIN32
+    if (!bytes.empty()) {
+        int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+            bytes.data(), (int)bytes.size(),
+            nullptr, 0);
+        if (size > 0) {
+            std::wstring r(size, L'\0');
+            MultiByteToWideChar(CP_UTF8, 0, bytes.data(), (int)bytes.size(),
+                r.data(), size);
+            return r;
+        }
+    }
+    int size = MultiByteToWideChar(CP_ACP, 0, bytes.data(),
+        (int)bytes.size(), nullptr, 0);
+    std::wstring r(size > 0 ? size : 0, L'\0');
+    if (size > 0)
+        MultiByteToWideChar(CP_ACP, 0, bytes.data(), (int)bytes.size(),
+            r.data(), size);
+    return r;
+#else
+    // На не-Windows исходник обычно в UTF-8, wchar_t = UTF-32.
+    std::wstring result;
+    size_t i = 0;
+    while (i < bytes.size()) {
+        unsigned char c = (unsigned char)bytes[i];
+        uint32_t cp = 0;
+        int len = 0;
+        if (c < 0x80) { cp = c; len = 1; }
+        else if ((c >> 5) == 0x06 && i + 1 < bytes.size()) {
+            cp = ((c & 0x1F) << 6) | (bytes[i + 1] & 0x3F); len = 2;
+        }
+        else if ((c >> 4) == 0x0E && i + 2 < bytes.size()) {
+            cp = ((c & 0x0F) << 12) | ((bytes[i + 1] & 0x3F) << 6)
+                | (bytes[i + 2] & 0x3F); len = 3;
+        }
+        else if ((c >> 3) == 0x1E && i + 3 < bytes.size()) {
+            cp = ((c & 0x07) << 18) | ((bytes[i + 1] & 0x3F) << 12)
+                | ((bytes[i + 2] & 0x3F) << 6) | (bytes[i + 3] & 0x3F); len = 4;
+        }
+        else { ++i; continue; }
+        result.push_back((wchar_t)cp);
+        i += len;
+    }
+    return result;
+#endif
+}
+
+// Короткий алиас: W("БД-1-25") -> std::wstring
+static inline std::wstring W(const char* s) { return toWide(std::string(s)); }
+
+// Обрезка пробельных символов с концов wstring.
+static std::wstring trimW(const std::wstring& s) {
+    size_t b = 0;
+    while (b < s.size() && (s[b] == L' ' || s[b] == L'\t' || s[b] == L'\r' || s[b] == L'\n'))
+        ++b;
+    size_t e = s.size();
+    while (e > b && (s[e - 1] == L' ' || s[e - 1] == L'\t' || s[e - 1] == L'\r' || s[e - 1] == L'\n'))
+        --e;
+    return s.substr(b, e - b);
+}
+
+// ---------- Базовый класс человека ----------
+class Person {
+protected:
+    std::wstring fullName;
+public:
+    explicit Person(std::wstring name) : fullName(std::move(name)) {}
+    virtual ~Person() = default;
+
+    const std::wstring& getName() const { return fullName; }
+    void setName(const std::wstring& name) { fullName = name; }
+
+    virtual void print() const { wcout << fullName; }
+};
+
+// ---------- Студент ----------
+class Student : public Person {
+private:
+    std::wstring groupName;
+    std::vector<int> grades;
+public:
+    Student(std::wstring name, std::wstring group)
+        : Person(std::move(name)), groupName(std::move(group)) {
+    }
+
+    const std::wstring& getGroupName() const { return groupName; }
+    void setGroupName(const std::wstring& group) { groupName = group; }
+
+    void addGrade(int grade) {
+        if (grade < 2 || grade > 5)
+            throw invalid_argument("grade must be 2..5");
+        grades.push_back(grade);
+    }
+
+    const std::vector<int>& getGrades() const { return grades; }
+
+    double average() const {
+        if (grades.empty()) return 0.0;
+        double sum = accumulate(grades.begin(), grades.end(), 0.0);
+        return sum / grades.size();
+    }
+
+    void print() const override {
+        wcout << W("  Студент: ") << fullName
+            << W(" | группа: ") << groupName
+            << W(" | оценки: ");
+        if (grades.empty()) wcout << W("нет");
+        else {
+            for (size_t i = 0; i < grades.size(); ++i) {
+                if (i) wcout << L", ";
+                wcout << grades[i];
+            }
+        }
+        wcout << W(" | средний балл: ");
+        if (grades.empty()) wcout << W("нет оценок");
+        else wcout << fixed << setprecision(2) << average();
+        wcout << L"\n";
+    }
+};
+
+// ---------- Группа ----------
+class Group {
+private:
+    std::wstring name;
+    std::vector<std::unique_ptr<Student>> students;
+public:
+    explicit Group(std::wstring groupName) : name(std::move(groupName)) {}
+
+    const std::wstring& getName() const { return name; }
+    bool empty() const { return students.empty(); }
+    size_t size() const { return students.size(); }
+
+    void rename(const std::wstring& newName) {
+        name = newName;
+        for (auto& s : students) s->setGroupName(newName);
+    }
+
+    void addStudent(std::unique_ptr<Student> student) {
+        if (!student) throw invalid_argument("empty student");
+        student->setGroupName(name);
+        students.push_back(std::move(student));
+    }
+
+    Student* findStudent(const std::wstring& fullName) {
+        for (auto& s : students)
+            if (s->getName() == fullName) return s.get();
+        return nullptr;
+    }
+
+    bool removeStudent(const std::wstring& fullName) {
+        for (auto it = students.begin(); it != students.end(); ++it) {
+            if ((*it)->getName() == fullName) { students.erase(it); return true; }
+        }
+        return false;
+    }
+
+    std::unique_ptr<Student> releaseStudent(const std::wstring& fullName) {
+        for (auto it = students.begin(); it != students.end(); ++it) {
+            if ((*it)->getName() == fullName) {
+                auto r = std::move(*it);
+                students.erase(it);
+                return r;
+            }
+        }
+        return nullptr;
+    }
+
+    size_t gradeCount() const {
+        size_t c = 0;
+        for (auto& s : students) c += s->getGrades().size();
+        return c;
+    }
+
+    double average() const {
+        double sum = 0; size_t c = 0;
+        for (auto& s : students)
+            for (int g : s->getGrades()) { sum += g; ++c; }
+        return c == 0 ? 0.0 : sum / c;
+    }
+
+    void print() const {
+        wcout << W("Группа ") << name
+            << W(" (студентов: ") << students.size() << L")\n";
+        if (students.empty()) { wcout << W("  Нет студентов\n"); return; }
+        for (auto& s : students) s->print();
+        wcout << W("  Средний балл группы: ");
+        if (gradeCount() == 0) wcout << W("нет оценок\n");
+        else wcout << fixed << setprecision(2) << average() << L"\n";
+    }
+
+    void printStats() const {
+        int excellent = 0, good = 0, satisfactory = 0, failing = 0, noGrades = 0;
+        for (auto& s : students) {
+            if (s->getGrades().empty()) { ++noGrades; continue; }
+            double a = s->average();
+            if (a >= 4.5) ++excellent;
+            else if (a >= 3.5) ++good;
+            else if (a >= 2.5) ++satisfactory;
+            else ++failing;
+        }
+        wcout << W("Статистика группы ") << name << L":\n";
+        wcout << W("  Отличников (средний >= 4.5): ") << excellent << L"\n";
+        wcout << W("  Хорошистов (3.5 <= средний < 4.5): ") << good << L"\n";
+        wcout << W("  Троечников (2.5 <= средний < 3.5): ") << satisfactory << L"\n";
+        wcout << W("  Неуспевающих (средний < 2.5): ") << failing << L"\n";
+        wcout << W("  Без оценок: ") << noGrades << L"\n";
+    }
+};
+
+// ---------- Менеджер ----------
+class StudyManager {
+private:
+    std::vector<std::unique_ptr<Group>> groups;
+public:
+    Group* findGroup(const std::wstring& name) {
+        for (auto& g : groups)
+            if (g->getName() == name) return g.get();
+        return nullptr;
+    }
+
+    void addGroup(const std::wstring& name) {
+        if (name.empty()) throw runtime_error("empty group name");
+        if (findGroup(name)) throw runtime_error("group exists");
+        groups.push_back(std::make_unique<Group>(name));
+    }
+
+    void renameGroup(const std::wstring& oldName, const std::wstring& newName) {
+        if (newName.empty()) throw runtime_error("empty new name");
+        Group* g = findGroup(oldName);
+        if (!g) throw runtime_error("group not found");
+        if (oldName != newName && findGroup(newName))
+            throw runtime_error("name taken");
+        g->rename(newName);
+    }
+
+    void deleteGroup(const std::wstring& name) {
+        for (auto it = groups.begin(); it != groups.end(); ++it) {
+            if ((*it)->getName() == name) {
+                if (!(*it)->empty())
+                    throw runtime_error("group not empty");
+                groups.erase(it);
+                return;
+            }
+        }
+        throw runtime_error("group not found");
+    }
+
+    void addStudent(const std::wstring& groupName, const std::wstring& studentName) {
+        if (studentName.empty()) throw runtime_error("empty student name");
+        Group* g = findGroup(groupName);
+        if (!g) throw runtime_error("group not found");
+        if (g->findStudent(studentName)) throw runtime_error("student exists");
+        g->addStudent(std::make_unique<Student>(studentName, g->getName()));
+    }
+
+    void renameStudent(const std::wstring& groupName,
+        const std::wstring& oldName,
+        const std::wstring& newName) {
+        if (newName.empty()) throw runtime_error("empty new name");
+        Group* g = findGroup(groupName);
+        if (!g) throw runtime_error("group not found");
+        Student* s = g->findStudent(oldName);
+        if (!s) throw runtime_error("student not found");
+        if (oldName != newName && g->findStudent(newName))
+            throw runtime_error("name taken");
+        s->setName(newName);
+    }
+
+    void deleteStudent(const std::wstring& groupName, const std::wstring& studentName) {
+        Group* g = findGroup(groupName);
+        if (!g) throw runtime_error("group not found");
+        if (!g->removeStudent(studentName)) throw runtime_error("student not found");
+    }
+
+    void moveStudent(const std::wstring& fromName,
+        const std::wstring& studentName,
+        const std::wstring& toName) {
+        Group* from = findGroup(fromName);
+        Group* to = findGroup(toName);
+        if (!from) throw runtime_error("source group not found");
+        if (!to) throw runtime_error("target group not found");
+        if (from == to) throw runtime_error("same group");
+        if (to->findStudent(studentName)) throw runtime_error("name taken in target");
+        auto s = from->releaseStudent(studentName);
+        if (!s) throw runtime_error("student not found in source");
+        s->setGroupName(to->getName());
+        to->addStudent(std::move(s));
+    }
+
+    void addGrade(const std::wstring& groupName,
+        const std::wstring& studentName, int grade) {
+        Group* g = findGroup(groupName);
+        if (!g) throw runtime_error("group not found");
+        Student* s = g->findStudent(studentName);
+        if (!s) throw runtime_error("student not found");
+        s->addGrade(grade);
+    }
+
+    void printAll() const {
+        if (groups.empty()) { wcout << W("Групп пока нет.\n"); return; }
+        for (auto& g : groups) { g->print(); wcout << L"\n"; }
+    }
+
+    void printStudentAverage(const std::wstring& groupName,
+        const std::wstring& studentName) {
+        Group* g = findGroup(groupName);
+        if (!g) throw runtime_error("group not found");
+        Student* s = g->findStudent(studentName);
+        if (!s) throw runtime_error("student not found");
+        if (s->getGrades().empty()) {
+            wcout << W("У студента ") << s->getName() << W(" нет оценок.\n");
+            return;
+        }
+        wcout << W("Средний балл студента ") << s->getName() << L": "
+            << fixed << setprecision(2) << s->average() << L"\n";
+    }
+
+    void printGroupAverage(const std::wstring& groupName) {
+        Group* g = findGroup(groupName);
+        if (!g) throw runtime_error("group not found");
+        if (g->gradeCount() == 0) {
+            wcout << W("В группе ") << g->getName() << W(" нет оценок.\n");
+            return;
+        }
+        wcout << W("Средний балл группы ") << g->getName() << L": "
+            << fixed << setprecision(2) << g->average() << L"\n";
+    }
+
+    void printGroupStats(const std::wstring& groupName) {
+        Group* g = findGroup(groupName);
+        if (!g) throw runtime_error("group not found");
+        g->printStats();
+    }
+
+    void initDefault() {
+        addGroup(W("БД-1-25"));
+        addGroup(W("ПИ-2-25"));
+
+        addStudent(W("БД-1-25"), W("Иванов Иван Иванович"));
+        addGrade(W("БД-1-25"), W("Иванов Иван Иванович"), 5);
+        addGrade(W("БД-1-25"), W("Иванов Иван Иванович"), 5);
+        addGrade(W("БД-1-25"), W("Иванов Иван Иванович"), 4);
+
+        addStudent(W("БД-1-25"), W("Петрова Анна Сергеевна"));
+        addGrade(W("БД-1-25"), W("Петрова Анна Сергеевна"), 4);
+        addGrade(W("БД-1-25"), W("Петрова Анна Сергеевна"), 4);
+        addGrade(W("БД-1-25"), W("Петрова Анна Сергеевна"), 5);
+
+        addStudent(W("БД-1-25"), W("Сидоров Павел Олегович"));
+        addGrade(W("БД-1-25"), W("Сидоров Павел Олегович"), 3);
+        addGrade(W("БД-1-25"), W("Сидоров Павел Олегович"), 4);
+        addGrade(W("БД-1-25"), W("Сидоров Павел Олегович"), 4);
+
+        addStudent(W("БД-1-25"), W("Кузнецов Дмитрий Игоревич"));
+        addGrade(W("БД-1-25"), W("Кузнецов Дмитрий Игоревич"), 5);
+        addGrade(W("БД-1-25"), W("Кузнецов Дмитрий Игоревич"), 5);
+        addGrade(W("БД-1-25"), W("Кузнецов Дмитрий Игоревич"), 5);
+
+        addStudent(W("ПИ-2-25"), W("Орлов Максим Алексеевич"));
+        addGrade(W("ПИ-2-25"), W("Орлов Максим Алексеевич"), 5);
+        addGrade(W("ПИ-2-25"), W("Орлов Максим Алексеевич"), 5);
+        addGrade(W("ПИ-2-25"), W("Орлов Максим Алексеевич"), 4);
+
+        addStudent(W("ПИ-2-25"), W("Соколова Елена Викторовна"));
+        addGrade(W("ПИ-2-25"), W("Соколова Елена Викторовна"), 4);
+        addGrade(W("ПИ-2-25"), W("Соколова Елена Викторовна"), 4);
+        addGrade(W("ПИ-2-25"), W("Соколова Елена Викторовна"), 4);
+
+        addStudent(W("ПИ-2-25"), W("Попов Артём Романович"));
+        addGrade(W("ПИ-2-25"), W("Попов Артём Романович"), 3);
+        addGrade(W("ПИ-2-25"), W("Попов Артём Романович"), 3);
+        addGrade(W("ПИ-2-25"), W("Попов Артём Романович"), 4);
+    }
+};
+
+// ---------- Ввод ----------
+std::wstring readLine(const std::wstring& prompt) {
+    wcout << prompt;
+    std::wstring value;
+    getline(wcin >> ws, value);
+    return trimW(value);
+}
+
+int readInt(const std::wstring& prompt) {
+    while (true) {
+        std::wstring line = readLine(prompt);
+        try {
+            size_t pos = 0;
+            int v = std::stoi(line, &pos);
+            if (pos != line.size()) throw invalid_argument("extra");
+            return v;
+        }
+        catch (...) {
+            wcout << W("Некорректный ввод. Введите целое число.\n");
+        }
+    }
+}
+
+int main() {
+#ifdef _WIN32
+    // UTF-16 напрямую — не зависим от кодовой страницы консоли вообще.
+    _setmode(_fileno(stdin), _O_U16TEXT);
+    _setmode(_fileno(stdout), _O_U16TEXT);
+    _setmode(_fileno(stderr), _O_U16TEXT);
+    // На урезанных системах std::locale("") может бросить — не критично,
+    // в режиме _O_U16TEXT вывод всё равно идёт через WriteConsoleW.
+    try { std::locale::global(std::locale("")); }
+    catch (...) { /* оставляем "C" — на вывод это не влияет */ }
+#else
+    std::setlocale(LC_ALL, "");
+#endif
+
+    StudyManager manager;
+    manager.initDefault();
+
+    while (true) {
+        wcout << L"\n"
+            << W("(-_-) Учебные группы (-_-)") << L"\n"
+            << W("1. Показать все группы и студентов") << L"\n"
+            << W("2. Добавить группу") << L"\n"
+            << W("3. Переименовать группу") << L"\n"
+            << W("4. Удалить группу") << L"\n"
+            << W("5. Добавить студента") << L"\n"
+            << W("6. Изменить ФИО студента") << L"\n"
+            << W("7. Удалить студента") << L"\n"
+            << W("8. Добавить оценку студенту") << L"\n"
+            << W("9. Средний балл студента") << L"\n"
+            << W("10. Средний балл группы") << L"\n"
+            << W("11. Статистика группы") << L"\n"
+            << W("12. Перевести студента в другую группу") << L"\n"
+            << W("0. Выход") << L"\n";
+
+        int choice = readInt(W("Выберите пункт: "));
+        if (choice == 0) break;
+
+        try {
+            switch (choice) {
+            case 1: manager.printAll(); break;
+            case 2: {
+                auto name = readLine(W("Название новой группы: "));
+                manager.addGroup(name);
+                wcout << W("Группа добавлена.\n"); break;
+            }
+            case 3: {
+                auto o = readLine(W("Текущее название группы: "));
+                auto n = readLine(W("Новое название группы: "));
+                manager.renameGroup(o, n);
+                wcout << W("Группа переименована.\n"); break;
+            }
+            case 4: {
+                auto n = readLine(W("Название группы для удаления: "));
+                manager.deleteGroup(n);
+                wcout << W("Группа удалена.\n"); break;
+            }
+            case 5: {
+                auto g = readLine(W("Группа: "));
+                auto n = readLine(W("ФИО студента: "));
+                manager.addStudent(g, n);
+                wcout << W("Студент добавлен.\n"); break;
+            }
+            case 6: {
+                auto g = readLine(W("Группа: "));
+                auto o = readLine(W("Текущее ФИО: "));
+                auto n = readLine(W("Новое ФИО: "));
+                manager.renameStudent(g, o, n);
+                wcout << W("ФИО студента изменено.\n"); break;
+            }
+            case 7: {
+                auto g = readLine(W("Группа: "));
+                auto n = readLine(W("ФИО студента для удаления: "));
+                manager.deleteStudent(g, n);
+                wcout << W("Студент удалён.\n"); break;
+            }
+            case 8: {
+                auto g = readLine(W("Группа: "));
+                auto n = readLine(W("ФИО студента: "));
+                int grade = readInt(W("Оценка (2-5): "));
+                manager.addGrade(g, n, grade);
+                wcout << W("Оценка добавлена.\n"); break;
+            }
+            case 9: {
+                auto g = readLine(W("Группа: "));
+                auto n = readLine(W("ФИО студента: "));
+                manager.printStudentAverage(g, n); break;
+            }
+            case 10: {
+                auto g = readLine(W("Группа: "));
+                manager.printGroupAverage(g); break;
+            }
+            case 11: {
+                auto g = readLine(W("Группа: "));
+                manager.printGroupStats(g); break;
+            }
+            case 12: {
+                auto f = readLine(W("Из какой группы: "));
+                auto n = readLine(W("ФИО студента: "));
+                auto t = readLine(W("В какую группу: "));
+                manager.moveStudent(f, n, t);
+                wcout << W("Студент переведён.\n"); break;
+            }
+            default:
+                wcout << W("Нет такого пункта меню.\n");
+            }
+        }
+        catch (const exception& e) {
+            wcout << W("Ошибка: ") << W(e.what()) << L"\n";
+        }
+    }
+
+    wcout << W("Выход из программы.\n");
+    return 0;
+}
