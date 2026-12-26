@@ -1,0 +1,400 @@
+#include <iostream>
+#include <vector>
+#include <memory>
+#include <string>
+#include <algorithm>
+#include <limits>
+#include <locale>
+#include <set>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+class Reader;
+
+class Book {
+private:
+    int id;
+    std::string title;
+    std::string author;
+    int year;
+    std::shared_ptr<Reader> issuedTo;   // nullptr == доступна
+
+public:
+    Book(int id, std::string title, std::string author, int year)
+        : id(id), title(std::move(title)), author(std::move(author)),
+        year(year) {
+    }
+
+    int getId() const { return id; }
+    const std::string& getTitle() const { return title; }
+    const std::string& getAuthor() const { return author; }
+    int getYear() const { return year; }
+    bool isIssued() const { return issuedTo != nullptr; }
+    std::shared_ptr<Reader> getIssuedTo() const { return issuedTo; }
+
+    void setTitle(const std::string& t) { title = t; }
+    void setAuthor(const std::string& a) { author = a; }
+    void setYear(int y) { year = y; }
+
+    void issueTo(const std::shared_ptr<Reader>& r) { issuedTo = r; }
+    void giveBack() { issuedTo.reset(); }
+
+    void print() const;
+};
+
+class Reader {
+private:
+    int id;
+    std::string name;
+    std::string phone;
+
+public:
+    Reader(int id, std::string name, std::string phone)
+        : id(id), name(std::move(name)), phone(std::move(phone)) {
+    }
+
+    int getId() const { return id; }
+    const std::string& getName() const { return name; }
+    const std::string& getPhone() const { return phone; }
+
+    void setName(const std::string& n) { name = n; }
+    void setPhone(const std::string& p) { phone = p; }
+};
+
+void Book::print() const {
+    std::cout << "[" << id << "] " << title << " — " << author
+        << ", " << year << " г. | ";
+    if (issuedTo)
+        std::cout << "выдана: " << issuedTo->getName();
+    else
+        std::cout << "доступна";
+    std::cout << "\n";
+}
+
+class Library {
+private:
+    std::vector<std::shared_ptr<Book>>   books;
+    std::vector<std::shared_ptr<Reader>> readers;
+    int nextBookId = 1;
+    int nextReaderId = 1;
+
+    std::shared_ptr<Book> findBook(int id) const {
+        for (const auto& b : books) if (b->getId() == id) return b;
+        return nullptr;
+    }
+    std::shared_ptr<Reader> findReader(int id) const {
+        for (const auto& r : readers) if (r->getId() == id) return r;
+        return nullptr;
+    }
+
+public:
+    // --- CRUD книг ---
+    void addBook(const std::string& title, const std::string& author, int year) {
+        books.push_back(std::make_shared<Book>(nextBookId++, title, author, year));
+    }
+
+    void listBooks() const {
+        if (books.empty()) { std::cout << "Книг нет.\n"; return; }
+        for (const auto& b : books) b->print();
+    }
+
+    void updateBook(int id, const std::string& title,
+        const std::string& author, int year) {
+        auto b = findBook(id);
+        if (!b) { std::cout << "Книга не найдена.\n"; return; }
+        b->setTitle(title);
+        b->setAuthor(author);
+        b->setYear(year);
+        std::cout << "Книга обновлена.\n";
+    }
+
+    void deleteBook(int id) {
+        auto it = std::find_if(books.begin(), books.end(),
+            [id](const std::shared_ptr<Book>& b) { return b->getId() == id; });
+        if (it == books.end()) { std::cout << "Книга не найдена.\n"; return; }
+        if ((*it)->isIssued()) {
+            std::cout << "Книга выдана читателю — сначала верните её.\n";
+            return;
+        }
+        books.erase(it);
+        std::cout << "Книга удалена.\n";
+    }
+
+    // --- CRUD читателей ---
+    void addReader(const std::string& name, const std::string& phone) {
+        readers.push_back(std::make_shared<Reader>(nextReaderId++, name, phone));
+    }
+
+    void listReaders() const {
+        if (readers.empty()) { std::cout << "Читателей нет.\n"; return; }
+        for (const auto& r : readers)
+            std::cout << "[" << r->getId() << "] " << r->getName()
+            << " | " << r->getPhone() << "\n";
+    }
+
+    void updateReader(int id, const std::string& name, const std::string& phone) {
+        auto r = findReader(id);
+        if (!r) { std::cout << "Читатель не найден.\n"; return; }
+        r->setName(name);
+        r->setPhone(phone);
+        std::cout << "Читатель обновлён.\n";
+    }
+
+    void deleteReader(int id) {
+        auto it = std::find_if(readers.begin(), readers.end(),
+            [id](const std::shared_ptr<Reader>& r) { return r->getId() == id; });
+        if (it == readers.end()) { std::cout << "Читатель не найден.\n"; return; }
+
+        for (const auto& b : books) {
+            if (b->getIssuedTo() && b->getIssuedTo()->getId() == id) {
+                std::cout << "У читателя есть выданные книги — сначала верните их.\n";
+                return;
+            }
+        }
+        readers.erase(it);
+        std::cout << "Читатель удалён.\n";
+    }
+
+    // --- Выдача / возврат ---
+    void issueBook(int bookId, int readerId) {
+        auto b = findBook(bookId);
+        if (!b) { std::cout << "Книга не найдена.\n"; return; }
+        if (b->isIssued()) { std::cout << "Книга уже выдана.\n"; return; }
+        auto r = findReader(readerId);
+        if (!r) { std::cout << "Читатель не найден.\n"; return; }
+
+        b->issueTo(r);
+        std::cout << "Книга \"" << b->getTitle()
+            << "\" выдана читателю " << r->getName() << ".\n";
+    }
+
+    void returnBook(int bookId) {
+        auto b = findBook(bookId);
+        if (!b) { std::cout << "Книга не найдена.\n"; return; }
+        if (!b->isIssued()) { std::cout << "Книга не была выдана.\n"; return; }
+        b->giveBack();
+        std::cout << "Книга возвращена.\n";
+    }
+
+    // --- Книги читателя ---
+    void listReaderBooks(int readerId) const {
+        auto r = findReader(readerId);
+        if (!r) { std::cout << "Читатель не найден.\n"; return; }
+
+        std::cout << "Книги читателя " << r->getName() << ":\n";
+        bool any = false;
+        for (const auto& b : books) {
+            if (b->getIssuedTo() && b->getIssuedTo()->getId() == readerId) {
+                std::cout << "  - " << b->getTitle()
+                    << " (" << b->getAuthor() << ", " << b->getYear() << ")\n";
+                any = true;
+            }
+        }
+        if (!any) std::cout << "  нет выданных книг\n";
+    }
+
+    // --- Статистика ---
+    void printStats() const {
+        int total = static_cast<int>(books.size());
+        int issued = 0;
+        std::set<int> readersWithBooks;
+        for (const auto& b : books) {
+            if (b->getIssuedTo()) {
+                issued++;
+                readersWithBooks.insert(b->getIssuedTo()->getId());
+            }
+        }
+
+        std::cout << "=== Статистика библиотеки ===\n";
+        std::cout << "Всего книг:           " << total << "\n";
+        std::cout << "Доступно книг:        " << (total - issued) << "\n";
+        std::cout << "Выдано книг:          " << issued << "\n";
+        std::cout << "Всего читателей:      " << readers.size() << "\n";
+        std::cout << "Читателей с книгами:  " << readersWithBooks.size() << "\n";
+    }
+};
+
+// --- Настройка консоли и конвертация ввода ---
+static void initRussianLocale() {
+#ifdef _WIN32
+    SetConsoleOutputCP(CP_UTF8);   // вывод — UTF-8
+    // SetConsoleCP(CP_UTF8) НЕ вызываем: для ввода с клавиатуры ненадёжен.
+#endif
+    // Локаль C++ тоже переводим в UTF-8, чтобы std::cout/std::cin
+    // работали с теми же байтами, что и строковые литералы.
+    std::setlocale(LC_ALL, ".UTF8");
+}
+
+#ifdef _WIN32
+static std::string oemToUtf8(const std::string& s) {
+    if (s.empty()) return s;
+
+    int wlen = MultiByteToWideChar(CP_OEMCP, 0,
+        s.c_str(), (int)s.size(),
+        nullptr, 0);
+    if (wlen <= 0) return s;
+
+    std::wstring w(wlen, L'\0');
+    MultiByteToWideChar(CP_OEMCP, 0,
+        s.c_str(), (int)s.size(),
+        &w[0], wlen);
+
+    int ulen = WideCharToMultiByte(CP_UTF8, 0,
+        w.c_str(), wlen,
+        nullptr, 0,
+        nullptr, nullptr);
+    if (ulen <= 0) return s;
+
+    std::string utf8(ulen, '\0');
+    WideCharToMultiByte(CP_UTF8, 0,
+        w.c_str(), wlen,
+        &utf8[0], ulen,
+        nullptr, nullptr);
+    return utf8;
+}
+#else
+static std::string oemToUtf8(const std::string& s) { return s; }
+#endif
+
+// --- Вспомогательный ввод ---
+static int readInt(const std::string& prompt) {
+    std::string line;
+    while (true) {
+        std::cout << prompt;
+        if (!std::getline(std::cin, line)) return -1;   // EOF
+        if (line.empty()) {
+            std::cout << "Некорректный ввод. Повторите.\n";
+            continue;
+        }
+        try {
+            size_t pos = 0;
+            int val = std::stoi(line, &pos);
+            if (pos != line.size()) {
+                std::cout << "Некорректный ввод. Повторите.\n";
+                continue;
+            }
+            return val;
+        }
+        catch (...) {
+            std::cout << "Некорректный ввод. Повторите.\n";
+        }
+    }
+}
+
+static std::string readLine(const std::string& prompt) {
+    std::string line;
+    std::cout << prompt;
+    std::getline(std::cin, line);
+    return oemToUtf8(line);   // ввод с клавиатуры (CP866) -> UTF-8
+}
+
+int main() {
+    initRussianLocale();
+
+    Library lib;
+
+    lib.addBook("Война и мир", "Л.Н. Толстой", 1869);
+    lib.addBook("Преступление и наказание", "Ф.М. Достоевский", 1866);
+    lib.addBook("Мастер и Маргарита", "М.А. Булгаков", 1967);
+    lib.addBook("Евгений Онегин", "А.С. Пушкин", 1833);
+
+    lib.addReader("Иванов Иван", "+7-900-111-22-33");
+    lib.addReader("Петров Пётр", "+7-900-444-55-66");
+    lib.addReader("Сидорова Анна", "+7-900-777-88-99");
+
+    while (true) {
+        std::cout << "\n(0о0) Библиотека (0о0)\n";
+        std::cout << " 1. Показать все книги\n";
+        std::cout << " 2. Добавить книгу\n";
+        std::cout << " 3. Изменить книгу\n";
+        std::cout << " 4. Удалить книгу\n";
+        std::cout << " 5. Показать читателей\n";
+        std::cout << " 6. Добавить читателя\n";
+        std::cout << " 7. Изменить читателя\n";
+        std::cout << " 8. Удалить читателя\n";
+        std::cout << " 9. Выдать книгу\n";
+        std::cout << "10. Вернуть книгу\n";
+        std::cout << "11. Книги читателя\n";
+        std::cout << "12. Статистика\n";
+        std::cout << " 0. Выход\n";
+
+        int choice = readInt("Выбор: ");
+        if (choice == -1) {               // EOF (Ctrl+Z / Ctrl+D)
+            std::cout << "\nДо свидания!\n";
+            return 0;
+        }
+
+        switch (choice) {
+        case 1: lib.listBooks(); break;
+        case 2: {
+            auto title = readLine("Название: ");
+            auto author = readLine("Автор: ");
+            int  year = readInt("Год: ");
+            if (year < 0) { std::cout << "Некорректный год.\n"; break; }
+            lib.addBook(title, author, year);
+            std::cout << "Книга добавлена.\n";
+            break;
+        }
+        case 3: {
+            int  id = readInt("ID книги: ");
+            auto title = readLine("Новое название: ");
+            auto author = readLine("Новый автор: ");
+            int  year = readInt("Новый год: ");
+            lib.updateBook(id, title, author, year);
+            break;
+        }
+        case 4: {
+            int id = readInt("ID книги: ");
+            lib.deleteBook(id);
+            break;
+        }
+        case 5: lib.listReaders(); break;
+        case 6: {
+            auto name = readLine("Имя: ");
+            auto phone = readLine("Телефон: ");
+            lib.addReader(name, phone);
+            std::cout << "Читатель добавлен.\n";
+            break;
+        }
+        case 7: {
+            int  id = readInt("ID читателя: ");
+            auto name = readLine("Новое имя: ");
+            auto phone = readLine("Новый телефон: ");
+            lib.updateReader(id, name, phone);
+            break;
+        }
+        case 8: {
+            int id = readInt("ID читателя: ");
+            lib.deleteReader(id);
+            break;
+        }
+        case 9: {
+            int bid = readInt("ID книги: ");
+            int rid = readInt("ID читателя: ");
+            lib.issueBook(bid, rid);
+            break;
+        }
+        case 10: {
+            int bid = readInt("ID книги: ");
+            lib.returnBook(bid);
+            break;
+        }
+        case 11: {
+            int rid = readInt("ID читателя: ");
+            lib.listReaderBooks(rid);
+            break;
+        }
+        case 12: lib.printStats(); break;
+        case 0:
+            std::cout << "До свидания!\n";
+            return 0;
+        default:
+            std::cout << "Неверный выбор.\n";
+        }
+    }
+}
